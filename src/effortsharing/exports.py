@@ -28,33 +28,105 @@ class dataexportcl:
     # =========================================================== #
     # =========================================================== #
 
-    def __init__(self, local_path):
+    def __init__(self, local_path, config_file=None, export_settings_file=None, exports_path=None):
         logger.info("Data exporting class")
         self.current_dir = Path.cwd()
+        
+        # Resolve file paths - support both custom paths and default locations
+        if export_settings_file is None:
+            # Try to find export_settings.yml in notebooks/DataExporters directory
+            export_file = Path(self.current_dir) / "DataExporters" / "export_settings.yml"
+            if not export_file.exists():
+                # Try relative from current directory going up
+                export_file = Path(self.current_dir).parent / "notebooks" / "DataExporters" / "export_settings.yml"
+            if not export_file.exists():
+                raise FileNotFoundError(
+                    f"Could not find export_settings.yml. Searched:\n"
+                    f"  {Path(self.current_dir) / 'DataExporters' / 'export_settings.yml'}\n"
+                    f"  {Path(self.current_dir).parent / 'notebooks' / 'DataExporters' / 'export_settings.yml'}\n"
+                    f"Please pass export_settings_file parameter or ensure it exists in one of these locations."
+                )
+        else:
+            export_file = Path(export_settings_file)
+
+        if config_file is None:
+            # Try to find config.default.yml in repository root
+            config = Path(self.current_dir) / "config.default.yml"
+            if not config.exists():
+                # Try going up from current directory
+                config = Path(self.current_dir).parent / "config.default.yml"
+            if not config.exists():
+                # Try from repo root
+                config = Path(self.current_dir).parents[1] / "config.default.yml"
+            if not config.exists():
+                raise FileNotFoundError(
+                    f"Could not find config.default.yml. Searched:\n"
+                    f"  {Path(self.current_dir) / 'config.default.yml'}\n"
+                    f"  {Path(self.current_dir).parent / 'config.default.yml'}\n"
+                    f"  {Path(self.current_dir).parents[1] / 'config.default.yml'}\n"
+                    f"Please pass config_file parameter or ensure it exists in one of these locations."
+                )
+        else:
+            config = Path(config_file)
 
         # Read in export settings YAML file and Input YAML file
-        with open(self.current_dir / "../" / "DataExporters" / "export_settings.yml") as file:
+        with open(export_file) as file:
             self.export_settings = yaml.load(file, Loader=yaml.FullLoader)
-        with open(self.current_dir / "../../" / "config.default.yml") as file:
+        with open(config) as file:
             self.settings = yaml.load(file, Loader=yaml.FullLoader)
 
         # Set up main data objects
-        self.savepath = (
-            local_path
-            + "startyear_"
-            + str(self.settings["params"]["start_year_analysis"])
-            + "/"
+        self.local_path = Path(local_path)
+        
+        # Set export path - use provided path or default to data/exports
+        if exports_path is None:
+            # Default to data/exports directory
+            if str(self.local_path).endswith("output"):
+                # If local_path is .../output, use .../exports instead
+                exports_path = str(self.local_path).replace("output", "exports")
+            else:
+                # Otherwise append /exports to local_path
+                exports_path = str(self.local_path) + "/exports"
+        
+        self.exports_path = Path(exports_path)
+        self.exports_path.mkdir(parents=True, exist_ok=True)
+        
+        # Create startyear subdirectory
+        savepath_obj = self.exports_path / f"startyear_{self.settings['params']['start_year_analysis']}"
+        savepath_obj.mkdir(parents=True, exist_ok=True)
+        # Ensure savepath ends with separator for consistent file concatenation
+        self.savepath = str(savepath_obj) + "\\"
+        
+        # Build data path - support both old and new config structures
+        if "data" in self.settings.get("paths", {}):
+            # Old structure: paths.data.datadrive
+            self.datadrive = self.settings["paths"]["data"]["datadrive"]
+        else:
+            # New structure: paths.output
+            self.datadrive = str(self.local_path)
+        
+        # Ensure datadrive ends with a separator for consistent path concatenation
+        if not self.datadrive.endswith(("/", "\\")):
+            self.datadrive = self.datadrive + "/"
+        
+        dataread_path = (
+            Path(self.datadrive)
+            / f"startyear_{self.settings['params']['start_year_analysis']}"
+            / "xr_dataread.nc"
         )
-        self.xr_dataread = xr.open_dataset(
-            self.settings["paths"]["data"]["datadrive"]
-            + "startyear_"
-            + str(self.settings["params"]["start_year_analysis"])
-            + "/"
-            + "xr_dataread.nc"
-        ).load()
-        self.countries_iso = np.load(
-            self.settings["paths"]["data"]["datadrive"] + "all_countries.npy", allow_pickle=True
-        )
+        
+        logger.info(f"Loading data from: {dataread_path}")
+        
+        self.xr_dataread = xr.open_dataset(str(dataread_path)).load()
+        
+        # Try to load countries data
+        countries_path = Path(self.datadrive) / "all_countries.npy"
+        if countries_path.exists():
+            self.countries_iso = np.load(str(countries_path), allow_pickle=True)
+        else:
+            logger.warning(f"Could not find all_countries.npy at {countries_path}")
+            self.countries_iso = None
+        
         logger.info(f"# startyear: {self.settings['params']['start_year_analysis']}")
 
     # ====================================================================================================================== #
@@ -184,16 +256,17 @@ class dataexportcl:
     # ALLOCATIONS DATA EXPORTS
     # ====================================================================================================================== #
 
-    def reduce_country_files(self):
+    def reduce_country_files(self, gas, lulucf):
         """
         Get reduced-form country files, omitting some parameter settings that users won't use and reducing the file size through compression
         """
         logger.info("Exporting reduced-form country files")
 
+        # Read from the output directory where allocations were computed
         path_toread = (
-            self.savepath + "../../DataUpdate_ongoing/startyear_2021/Allocations_GHG_incl/"
+            str(self.local_path) + f"/startyear_{self.settings['params']['start_year_analysis']}/{gas}_{lulucf}/Allocations/"
         )
-        path_tosave = self.savepath + "Allocations_GHG_incl_reduced/"
+        path_tosave = self.savepath + f"Allocations_{gas}_{lulucf}_reduced/"
 
         for cty_i, cty in tqdm(enumerate(np.array(self.xr_dataread.Region))):
             ds = (
@@ -226,13 +299,13 @@ class dataexportcl:
     # =========================================================== #
     # =========================================================== #
 
-    def allocations_default(self):
+    def allocations_default(self, gas="GHG", lulucf="incl"):
         """
         Export default emission allocations and reductions
         """
         logger.info("Exporting default emission allocations and reductions")
 
-        path_toread = self.savepath + "Allocations_GHG_incl_reduced/"
+        path_toread = self.savepath + f"Allocations_{gas}_{lulucf}_reduced/"
 
         for default_i in range(2):
             dss = []
@@ -338,7 +411,7 @@ class dataexportcl:
             self.budgets = self.xr_dataread_forbudgets.Budget
             self.xr_rbw = (
                 xr.open_dataset(
-                    self.settings["paths"]["data"]["datadrive"]
+                    self.datadrive
                     + "startyear_"
                     + str(self.settings["params"]["start_year_analysis"])
                     + "/"
@@ -356,7 +429,7 @@ class dataexportcl:
             self.budgets = temporalemis.sum(dim="Time") / 1e3
             self.xr_rbw = (
                 xr.open_dataset(
-                    self.settings["paths"]["data"]["datadrive"]
+                    self.datadrive
                     + "startyear_"
                     + str(self.settings["params"]["start_year_analysis"])
                     + "/"
@@ -514,6 +587,19 @@ class dataexportcl:
         """
         logger.info("Exporting CO2 budgets ECPC, AP and PC")
 
+        # Call prerequisite methods if not already done
+        if not hasattr(self, 'xr_pc'):
+            logger.info("Computing CO2 budgets PC (not yet computed)")
+            self.co2_budgets_pc()
+        
+        if not hasattr(self, 'xr_ecpc'):
+            logger.info("Computing CO2 budgets ECPC (not yet computed)")
+            self.co2_budgets_ecpc()
+        
+        if not hasattr(self, 'xr_ap'):
+            logger.info("Computing CO2 budgets AP (not yet computed)")
+            self.co2_budgets_ap()
+
         self.xr_budgets = xr.merge([self.xr_pc, self.xr_ecpc, self.xr_ap])
         self.xr_budgets = xr.merge(
             [
@@ -526,7 +612,7 @@ class dataexportcl:
             ]
         )
         self.xr_budgets.to_netcdf(
-            self.settings["paths"]["data"]["datadrive"] + "CO2budgets_" + lulucf + ".nc",
+            self.datadrive + "CO2budgets_" + lulucf + ".nc",
             format="NETCDF4",
             engine="netcdf4",
         )
@@ -568,10 +654,10 @@ class dataexportcl:
 
         # Budgets
         xr_traj_16 = xr.open_dataset(
-            self.settings["paths"]["data"]["datadrive"] + "/xr_traj_t16_r50.nc"
+            self.datadrive + "/xr_traj_t16_r50.nc"
         )
         xr_traj_20 = xr.open_dataset(
-            self.settings["paths"]["data"]["datadrive"] + "/xr_traj_t20_r67.nc"
+            self.datadrive + "/xr_traj_t20_r67.nc"
         )
         self.ecpc = xr_traj_16.ECPC.sum(dim="Time")
 
@@ -610,7 +696,7 @@ class dataexportcl:
         logger.info(f"Converting .nc to .csv for {cty}")
 
         ds = xr.open_dataset(
-            self.settings["paths"]["data"]["datadrive"]
+            self.datadrive
             + "/Allocations_"
             + gas
             + "_"

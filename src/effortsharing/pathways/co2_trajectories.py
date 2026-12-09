@@ -250,7 +250,7 @@ def determine_global_co2_trajectories(
                                 neg_i, nonco2_i, temp_i, risk_i, timing_i, :
                             ] = pathway_final2
 
-    xr_traj_co2 = xr_traj_co2.update(pathways_data)
+    xr_traj_co2.update(pathways_data)
     xr_traj_ghg = (xr_traj_co2.CO2_globe + xr_traj_nonco2.NonCO2_globe).to_dataset(name="GHG_globe")
 
     # projected land use emissions

@@ -91,6 +91,15 @@ def add_country_groups(config: Config, regions, xr_total):
 
     df = pd.read_excel(data_root / filename, sheet_name="Country groups")
     countries_iso = np.array(df["Country ISO Code"])
+    
+    # Map full group names to abbreviations
+    group_abbreviations = {
+        "Northern America": "NA",
+        "Australasia": "Australasia",
+        "African Group": "AG",
+        "Umbrella": "UMB",
+    }
+    
     list_of_regions = list(np.array(countries_iso).copy()) + ['EU', 'EARTH']
     reg_iso = regions_iso.copy()
     reg_name = regions_name.copy()
@@ -106,13 +115,16 @@ def add_country_groups(config: Config, regions, xr_total):
         "African Group",
         "Umbrella",
     ]:
+        # Use abbreviation for the dataset if available
+        group_code = group_abbreviations.get(group_of_choice, group_of_choice)
+        
         if group_of_choice != 'EU':
-            list_of_regions = list_of_regions + [group_of_choice]
+            list_of_regions = list_of_regions + [group_code]
         group_indices = countries_iso[np.array(df[group_of_choice]) == 1]
         country_to_eu = {}
         for cty in np.array(new_total.Region):
             if cty in group_indices:
-                country_to_eu[cty] = [group_of_choice]
+                country_to_eu[cty] = [group_code]
             else:
                 country_to_eu[cty] = [""]
         group_coord = xr.DataArray(
@@ -178,20 +190,6 @@ def add_country_groups(config: Config, regions, xr_total):
 
         new_total = xr.merge([dummy, xr_eu2])
         new_total = new_total.reindex(Region=list_of_regions)
-        # if group_of_choice not in [
-        #         "G20",
-        #         "EU",
-        #         "EARTH"
-        #         "G7",
-        #         "SIDS",
-        #         "LDC",
-        #         "Northern America",
-        #         "Australasia",
-        #         "African Group",
-        #         "Umbrella",
-        #     ]:
-        #     reg_iso.append(group_of_choice)
-        #     reg_name.append(group_of_choice)
 
     new_total = new_total
     new_total["GHG_base_incl"][np.where(new_total.Region == "EU")[0], np.array([3, 4])] = (
@@ -206,6 +204,28 @@ def add_country_groups(config: Config, regions, xr_total):
     new_total["CO2_base_excl"][np.where(new_total.Region == "EU")[0], np.array([3, 4])] = (
         np.nan
     )  # SSP4, 5 are empty for Europe!
+
+    # Add abbreviated group codes to the regions dictionary
+    for full_name, abbrev in group_abbreviations.items():
+        if full_name not in reg_name:
+            reg_name.append(full_name)
+            reg_iso.append(abbrev)
+
+    # Add group regions to the regions dictionary with their full names as ISO codes
+    # This ensures consistency with the dataset which uses full names for groups
+    for group_of_choice in [
+        "G20",
+        "G7",
+        "SIDS",
+        "LDC",
+        "NA",
+        "Australasia",
+        "AG",
+        "UMB",
+    ]:
+        if group_of_choice not in reg_name:
+            reg_name.append(group_of_choice)
+            reg_iso.append(group_of_choice)
 
     new_regions = dict(zip(reg_name, reg_iso))
 

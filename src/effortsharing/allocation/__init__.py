@@ -69,13 +69,38 @@ def allocations_for_year(config: Config, regions, gas: Gas, lulucf: LULUCF, year
     xrt.astype("float32").to_netcdf(root / f"xr_alloc_{year}.nc", format="NETCDF4")
 
 
+def determine_allocations(
+    config: Config, region: str, gas: Gas = "GHG", lulucf: LULUCF = "incl", print: bool = True
+) -> list[xr.DataArray]:
+    """
+    Run all allocation methods for a region and return list of xr.DataArray per method.
+    
+    Args:
+        config: Configuration object
+        region: Region code (e.g., 'USA')
+        gas: Type of gas ('GHG' or 'CO2')
+        lulucf: Whether to include LULUCF ('incl' or 'excl')
+        print: Whether to print progress from allocation methods (default: True)
+    
+    Returns:
+        List of xr.DataArray, one per allocation method
+    """
+    return allocations_for_region(config, region, gas, lulucf, print=print)
+
+
 def allocations_for_region(
-    config: Config, region, gas: Gas = "GHG", lulucf: LULUCF = "incl"
+    config: Config, region, gas: Gas = "GHG", lulucf: LULUCF = "incl", print: bool = True
 ) -> list[xr.DataArray]:
     """
     Run all allocation methods and return list of xr.DataArray per method.
+    
+    Args:
+        print: Whether to print progress from allocation methods (default: True)
     """
-    # TODO report progress with logger.info or tqdm
+    # Suppress logging if print is False
+    if not print:
+        logging.getLogger().setLevel(logging.WARNING)
+    
     gf_da = gf(config, region, gas, lulucf)
     pc_da = pc(config, region, gas, lulucf)
     pcc_da = pcc(config=config, region=region, gas=gas, lulucf=lulucf, gf_da=gf_da, pc_da=pc_da)
@@ -126,3 +151,14 @@ def save_allocations(
     )
     logger.info(f"Saving allocations to {save_path}")
     combined.to_netcdf(save_path, format="NETCDF4")
+
+
+__all__ = [
+    "allocations_for_year",
+    "determine_allocations",
+    "allocations_for_region",
+    "save_allocations",
+    "Gas",
+    "LULUCF",
+]
+

@@ -111,8 +111,26 @@ def save_rbw(config: Config, xr_version, countries):
 
 
 @intermediate_file("xr_rci.nc")
-def load_rci(config: Config, region_dim) -> xr.Dataset:
-    """Load responsibility capability index (RCI) data from netcdf file."""
+def load_rci(config: Config, region_dim=None) -> xr.Dataset:
+    """Load responsibility capability index (RCI) data from netcdf file.
+    
+    Args:
+        config: Configuration object
+        region_dim: Region dimension to use for reindexing. If None, will load from saved total data.
+    """
+    
+    # If region_dim not provided, load from saved total data
+    if region_dim is None:
+        startyear = config.params.start_year_analysis
+        total_file = config.paths.output / f"startyear_{startyear}" / "xr_dataread.nc"
+        if total_file.exists():
+            xr_total = xr.open_dataset(total_file)
+            region_dim = xr_total.Region
+            xr_total.close()
+        else:
+            raise ValueError(
+                f"region_dim must be provided or {total_file} must exist"
+            )
 
     # GDR RCI indices
     r = 0
